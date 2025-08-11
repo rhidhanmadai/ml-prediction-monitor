@@ -21,6 +21,7 @@ def init_db():
     conn.commit()
     conn.close()
 
+
 def insert_prediction(input_data, features, prediction, flagged, reason_list):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
