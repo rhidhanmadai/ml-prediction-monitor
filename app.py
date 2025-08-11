@@ -1,46 +1,66 @@
+# app.py
 from flask import Flask, request, jsonify
 from db import init_db, insert_prediction
+from model import predict, get_meta
 from monitor import check_prediction
-import random
 
 app = Flask(__name__)
-
-# Initialize DB on startup
 init_db()
 
 @app.route("/predict", methods=["POST"])
-def predict():
+def predict_route():
     """
-    Simulates a model prediction and logs it in the database.
+    Accepts JSON:
+    {
+      "input": "optional metadata string",
+      "features": [f1, f2, f3, ...]  # length must match model
+    }
     """
-    data = request.json
-    input_data = data.get("input", "")
+    data = request.get_json(force=True, silent=True) or {}
+    input_meta = data.get("input", "")
+    features = data.get("features")
 
-    # Fake prediction for demo purposes
-    prediction = random.uniform(0, 120)  # Random float between 0 and 120
+    # Validate features presence
+    if features is None:
+        return jsonify({"error": "Missing 'features' in request body"}), 400
 
-    flagged, reason = check_prediction(prediction)
-    insert_prediction(input_data, prediction, flagged, reason)
+    try:
+        pred = predict(features)
+    except Exception as e:
+        return jsonify({"error": f"Model prediction failed: {str(e)}"}), 400
+
+    flagged, reasons = check_prediction(pred, features)
+    insert_prediction(input_meta, features, pred, flagged, reasons)
 
     return jsonify({
-        "input": input_data,
-        "prediction": prediction,
+        "input": input_meta,
+        "prediction": pred,
         "flagged": flagged,
-        "reason": reason
+        "reasons": reasons
     }), 200
 
 @app.route("/logs", methods=["GET"])
 def get_logs():
-    """
-    Returns all logged predictions.
-    """
-    import sqlite3
+    import sqlite3, json
     conn = sqlite3.connect("predictions.db")
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM predictions ORDER BY timestamp DESC")
+    cursor.execute("SELECT id, input_data, features, prediction, flagged, reason, timestamp FROM predictions ORDER BY timestamp DESC")
     rows = cursor.fetchall()
     conn.close()
-    return jsonify(rows)
+
+    # serialize rows
+    out = []
+    for r in rows:
+        out.append({
+            "id": r[0],
+            "input": r[1],
+            "features": json.loads(r[2]) if r[2] else None,
+            "prediction": r[3],
+            "flagged": bool(r[4]),
+            "reasons": (json.loads(r[5]) if r[5] else None),
+            "timestamp": r[6]
+        })
+    return jsonify(out), 200
 
 if __name__ == "__main__":
     app.run(debug=True)
